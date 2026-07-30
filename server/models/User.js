@@ -1,0 +1,42 @@
+const mongoose=require('mongoose');
+const userSchema=new mongoose.Schema(
+    {
+        tenantId:{
+            type:mongoose.Schema.Types.ObjectId,
+            ref:'Tenant',
+            default:null,
+
+        },
+        role:{
+            type:String,
+            enum:['SUPER_ADMIN','TENANT_ADMIN','STAFF','PASSENGER'],
+            required:true,
+
+        },
+        fullName:{
+            type:String,
+            required:true,
+            trim:true,
+        },
+        phone:{
+            type:String,
+            required:true,
+            unique:true,
+            match:[/^\+251[0-9]{9}$/,'phone must be +251XXXXXXXXX format'],
+
+        },
+        email:{
+            type:String,
+            lowercase:true,
+            trim:true,
+            sparse:true,
+        },
+        passwordHash:{
+            type:String,
+            required:true,
+            select:false,
+        },
+    },
+    {timestamps:true}
+);
+module.exports=mongoose.model('User',userSchema);
