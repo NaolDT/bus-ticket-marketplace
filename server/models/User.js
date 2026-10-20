@@ -1,4 +1,7 @@
 const mongoose=require('mongoose');
+// const tenantScopePlugin=require('../middleware/tenantScopePlugin');
+const tenantScopePlugin = require('../middleware/tenantScope');
+
 const userSchema=new mongoose.Schema(
     {
         tenantId:{
@@ -39,4 +42,5 @@ const userSchema=new mongoose.Schema(
     },
     {timestamps:true}
 );
+userSchema.plugin(tenantScopePlugin);
 module.exports=mongoose.model('User',userSchema);
