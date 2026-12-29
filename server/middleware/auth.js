@@ -18,6 +18,10 @@ async function protect(req, res, next) {
       return res.status(401).json({ error: 'Not authorized, user no longer exists' });
     }
 
+    if (user.isActive === false) {
+      return res.status(403).json({ error: 'Your account has been deactivated' });
+    }
+
     req.user = user;
     next();
   } catch (error) {
@@ -34,4 +38,14 @@ function authorize(...allowedRoles) {
   };
 }
 
-module.exports = { protect, authorize };
+function requireTenantMember(req, res, next) {
+  const userTenantId = req.user && req.user.tenantId ? req.user.tenantId.toString() : null;
+
+  if (!userTenantId || !req.tenant || userTenantId !== req.tenant._id.toString()) {
+    return res.status(403).json({ error: 'Forbidden: you do not belong to this operator' });
+  }
+
+  next();
+}
+
+module.exports = { protect, authorize, requireTenantMember };

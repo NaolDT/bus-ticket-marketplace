@@ -1,52 +1,213 @@
-const Tenant=require('../models/Tenant');
+const bcrypt = require('bcryptjs');
+const Tenant = require('../models/Tenant');
+const User = require('../models/User');
+const PlatformSettings = require('../models/PlatformSettings');
+const httpError = require('../utils/httpError');
+const { requireStrings } = require('../utils/validate');
 
-async function registerTenant(req,res,next){
-try{
-const {name,slug,contactPhone,contactEmail,commissionRate}=req.body;
-const existing=await Tenant.findOne({slug});
-if(existing){
-    return res.status(409).json({error: 'Slug already taken'});
-}
-const tenant=await Tenant.create({
+async function registerTenant(req, res) {
+  requireStrings(req.body, [
+    'name',
+    'slug',
+    'contactPhone',
+    'contactEmail',
+    'adminFullName',
+    'adminPhone',
+    'adminPassword',
+  ]);
+
+  const {
     name,
     slug,
     contactPhone,
     contactEmail,
-    isActive:false, 
-})
+    licenseNumber,
+    businessLicenseUrl,
+    description,
+    supportPhone,
+    adminFullName,
+    adminPhone,
+    adminPassword,
+  } = req.body;
 
-res.status(201).json({
-    message:'Tenant registered. Awaiting super Admin approval.',
-    tenant
-    ,
-});
-
-}catch(error){
-next(error);
-}
-}
-
-
-
-async function approveTenant(req, res, next) {
-  try {
-    const { id } = req.params;
-
-    const tenant = await Tenant.findByIdAndUpdate(
-      id,
-      { isActive: true },
-      { new: true, runValidators: true }
-    );
-
-    if (!tenant) {
-      return res.status(404).json({ error: 'Tenant not found' });
-    }
-
-    res.json({ message: 'Tenant approved and activated', tenant });
-  } catch (error) {
-    next(error);
+  if (adminPassword.length < 8) {
+    throw httpError(400, 'Admin password must be at least 8 characters');
   }
+
+  const normalizedSlug = slug.trim().toLowerCase();
+
+  const slugTaken = await Tenant.findOne({ slug: normalizedSlug });
+  if (slugTaken) {
+    throw httpError(409, 'A tenant with this slug already exists');
+  }
+
+  const phoneTaken = await User.findOne({ phone: adminPhone }).setOptions({
+    skipTenantScope: true,
+  });
+  if (phoneTaken) {
+    throw httpError(409, 'A user with this admin phone number already exists');
+  }
+
+  const settings = await PlatformSettings.getSettings();
+
+  const tenant = await Tenant.create({
+    name,
+    slug: normalizedSlug,
+    contactPhone,
+    contactEmail,
+    licenseNumber: licenseNumber ? String(licenseNumber).trim() : null,
+    businessLicenseUrl: businessLicenseUrl ? String(businessLicenseUrl).trim() : null,
+    description: description ? String(description).trim() : '',
+    supportPhone: supportPhone ? String(supportPhone).trim() : null,
+    commissionRate: settings.defaultCommissionRate,
+    status: 'PENDING',
+    isActive: false,
+  });
+
+  let admin;
+  try {
+    const passwordHash = await bcrypt.hash(adminPassword, await bcrypt.genSalt(10));
+    admin = await User.create({
+      tenantId: tenant._id,
+      role: 'TENANT_ADMIN',
+      fullName: adminFullName,
+      phone: adminPhone,
+      passwordHash,
+    });
+  } catch (error) {
+    await Tenant.findByIdAndDelete(tenant._id);
+    throw error;
+  }
+
+  res.status(201).json({
+    message: 'Tenant registration submitted. Awaiting Super Admin approval.',
+    tenant,
+    admin: { id: admin._id, fullName: admin.fullName, phone: admin.phone },
+  });
 }
 
-module.exports = { registerTenant, approveTenant };
+async function listTenants(req, res) {
+  const { status } = req.query;
+  const filter = {};
 
+  if (status) {
+    const normalized = String(status).toUpperCase();
+    if (['PENDING', 'ACTIVE', 'REJECTED', 'SUSPENDED'].includes(normalized)) {
+      filter.status = normalized;
+    }
+  }
+
+  const tenants = await Tenant.find(filter).sort({ createdAt: -1 });
+  res.json({ count: tenants.length, tenants });
+}
+
+async function approveTenant(req, res) {
+  const tenant = await Tenant.findById(req.params.id);
+  if (!tenant) {
+    throw httpError(404, 'Tenant not found');
+  }
+
+  tenant.status = 'ACTIVE';
+  tenant.isActive = true;
+  tenant.rejectionReason = null;
+  await tenant.save();
+
+  res.json({ message: 'Tenant approved and activated', tenant });
+}
+
+async function rejectTenant(req, res) {
+  requireStrings(req.body, ['reason']);
+  const tenant = await Tenant.findById(req.params.id);
+  if (!tenant) {
+    throw httpError(404, 'Tenant not found');
+  }
+
+  tenant.status = 'REJECTED';
+  tenant.isActive = false;
+  tenant.rejectionReason = req.body.reason.trim();
+  await tenant.save();
+
+  res.json({ message: 'Tenant rejected', tenant });
+}
+
+async function suspendTenant(req, res) {
+  const tenant = await Tenant.findById(req.params.id);
+  if (!tenant) {
+    throw httpError(404, 'Tenant not found');
+  }
+
+  tenant.status = 'SUSPENDED';
+  tenant.isActive = false;
+  if (req.body && req.body.reason) {
+    tenant.rejectionReason = String(req.body.reason).trim();
+  }
+  await tenant.save();
+
+  res.json({ message: 'Tenant suspended', tenant });
+}
+
+async function reactivateTenant(req, res) {
+  const tenant = await Tenant.findById(req.params.id);
+  if (!tenant) {
+    throw httpError(404, 'Tenant not found');
+  }
+
+  tenant.status = 'ACTIVE';
+  tenant.isActive = true;
+  tenant.rejectionReason = null;
+  await tenant.save();
+
+  res.json({ message: 'Tenant reactivated', tenant });
+}
+
+async function updateCommission(req, res) {
+  const { commissionRate } = req.body;
+  const rate = Number(commissionRate);
+
+  if (commissionRate === undefined || Number.isNaN(rate) || rate < 0 || rate > 100) {
+    throw httpError(400, 'commissionRate must be a number between 0 and 100');
+  }
+
+  const tenant = await Tenant.findById(req.params.id);
+  if (!tenant) {
+    throw httpError(404, 'Tenant not found');
+  }
+
+  tenant.commissionRate = rate;
+  await tenant.save();
+
+  res.json({ message: 'Commission rate updated for future bookings', tenant });
+}
+
+// Tenant Admin: view & update own operator profile (TEN-04, TEN-07)
+async function getTenantProfile(req, res) {
+  res.json({ tenant: req.tenant });
+}
+
+async function updateTenantProfile(req, res) {
+  if (req.body.slug !== undefined && req.body.slug !== req.tenant.slug) {
+    throw httpError(400, 'Tenant slug is immutable after approval');
+  }
+
+  const allowed = ['logoUrl', 'description', 'supportPhone', 'brandColor', 'cancellationPolicy'];
+  for (const field of allowed) {
+    if (req.body[field] !== undefined) {
+      req.tenant[field] = req.body[field];
+    }
+  }
+
+  await req.tenant.save();
+  res.json({ message: 'Tenant profile updated', tenant: req.tenant });
+}
+
+module.exports = {
+  registerTenant,
+  listTenants,
+  approveTenant,
+  rejectTenant,
+  suspendTenant,
+  reactivateTenant,
+  updateCommission,
+  getTenantProfile,
+  updateTenantProfile,
+};
