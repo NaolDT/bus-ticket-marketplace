@@ -9,6 +9,7 @@ const { getAddisDayBounds } = require('../utils/time');
 const paymentProviderService = require('../services/paymentProviderService');
 const ticketService = require('../services/ticketService');
 const ledgerService = require('../services/ledgerService');
+const { recordAudit } = require('../services/auditService');
 const httpError = require('../utils/httpError');
 
 async function initiatePayment(req, res) {
@@ -276,6 +277,16 @@ async function markPayoutPaid(req, res) {
         description: `Weekly settlement paid (Bank Ref: ${payout.bankReference})`,
       });
     }
+  });
+
+  await recordAudit({
+    actor: req.user,
+    action: 'PAYOUT_MARKED_PAID',
+    targetType: 'Payout',
+    targetId: payout._id,
+    tenantId: payout.tenantId,
+    before: { status: 'PENDING', bankReference: null },
+    after: { status: 'PAID', bankReference: payout.bankReference },
   });
 
   res.json({ message: 'Payout marked as paid', payout });

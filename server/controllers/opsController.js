@@ -8,16 +8,9 @@ const User = require('../models/User');
 const PlatformSettings = require('../models/PlatformSettings');
 const { generateBookingReference } = require('../utils/reference');
 const { getAddisDayBounds } = require('../utils/time');
+const { toCsv } = require('../utils/csv');
 const ticketService = require('../services/ticketService');
 const httpError = require('../utils/httpError');
-
-function escapeCsvCell(value) {
-  const str = String(value ?? '');
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
 
 // OPS-01: Staff sells counter tickets for cash and issues them immediately
 async function sellCounterTickets(req, res) {
@@ -265,9 +258,9 @@ async function getScheduleManifest(req, res) {
   }));
 
   if (req.query.format === 'csv') {
-    const header = 'Seat,Passenger Name,Ticket Code,Booking Ref,Boarding Point,Payment Method,Status,Boarded At';
-    const csvLines = rows.map((r) =>
-      [
+    const csv = toCsv(
+      ['Seat', 'Passenger Name', 'Ticket Code', 'Booking Ref', 'Boarding Point', 'Payment Method', 'Status', 'Boarded At'],
+      rows.map((r) => [
         r.seatNumber,
         r.passengerName,
         r.ticketCode,
@@ -276,11 +269,8 @@ async function getScheduleManifest(req, res) {
         r.paymentMethod,
         r.status,
         r.boardedAt,
-      ]
-        .map(escapeCsvCell)
-        .join(',')
+      ])
     );
-    const csv = [header, ...csvLines].join('\n');
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="manifest-${schedule._id}.csv"`);
     return res.send(csv);

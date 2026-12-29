@@ -1,5 +1,6 @@
 const Schedule = require('../models/Schedule');
 const Tenant = require('../models/Tenant');
+const Review = require('../models/Review');
 const httpError = require('../utils/httpError');
 const { getAddisDayBounds, matchesDepartureWindow } = require('../utils/time');
 const { getBatchSeatsLeft, getScheduleSeatSnapshot } = require('../services/seatAvailabilityService');
@@ -18,6 +19,7 @@ async function searchSchedules(req, res) {
     operatorSlug,
     minPrice,
     maxPrice,
+    minRating,
     departureWindow,
     sortBy = 'departure_asc',
     page = 1,
@@ -105,12 +107,35 @@ async function searchSchedules(req, res) {
     return true;
   });
 
-  const seatsLeftMap = await getBatchSeatsLeft(filtered);
+  const tenantIds = Array.from(new Set(filtered.map((s) => s.tenantId)));
+  const [seatsLeftMap, ratingAgg] = await Promise.all([
+    getBatchSeatsLeft(filtered),
+    tenantIds.length > 0
+      ? Review.aggregate([
+          { $match: { tenantId: { $in: tenantIds }, isRemoved: false } },
+          {
+            $group: {
+              _id: '$tenantId',
+              average: { $avg: '$rating' },
+              count: { $sum: 1 },
+            },
+          },
+        ])
+      : [],
+  ]);
 
-  const enriched = filtered.map((s) => {
+  const ratingMap = new Map(
+    ratingAgg.map((r) => [
+      r._id.toString(),
+      { average: Math.round(r.average * 10) / 10, count: r.count },
+    ])
+  );
+
+  let enriched = filtered.map((s) => {
     const tenant = tenantMap.get(s.tenantId.toString());
     const durationMinutes = Math.round((new Date(s.arrivalAt) - new Date(s.departureAt)) / 60000);
     const seatsLeft = seatsLeftMap.get(s._id.toString()) ?? s.availableSeats;
+    const rating = ratingMap.get(s.tenantId.toString()) || null;
 
     return {
       scheduleId: s._id,
@@ -134,9 +159,14 @@ async function searchSchedules(req, res) {
       totalSeats: s.totalSeats,
       seatsLeft,
       isSoldOut: seatsLeft === 0,
-      rating: null, // Populated in Phase 7 when Reviews are added
+      rating,
     };
   });
+
+  if (minRating !== undefined) {
+    const minR = Number(minRating);
+    enriched = enriched.filter((item) => item.rating && item.rating.average >= minR);
+  }
 
   enriched.sort((a, b) => {
     switch (sortBy) {
@@ -146,6 +176,8 @@ async function searchSchedules(req, res) {
         return b.price - a.price;
       case 'duration_asc':
         return a.durationMinutes - b.durationMinutes;
+      case 'rating_desc':
+        return (b.rating ? b.rating.average : 0) - (a.rating ? a.rating.average : 0);
       case 'departure_asc':
       default:
         return new Date(a.departureAt) - new Date(b.departureAt);

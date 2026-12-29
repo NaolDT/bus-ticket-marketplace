@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const Tenant = require('../models/Tenant');
 const User = require('../models/User');
 const PlatformSettings = require('../models/PlatformSettings');
+const { recordAudit } = require('../services/auditService');
 const httpError = require('../utils/httpError');
 const { requireStrings } = require('../utils/validate');
 
@@ -107,10 +108,21 @@ async function approveTenant(req, res) {
     throw httpError(404, 'Tenant not found');
   }
 
+  const before = { status: tenant.status, isActive: tenant.isActive };
   tenant.status = 'ACTIVE';
   tenant.isActive = true;
   tenant.rejectionReason = null;
   await tenant.save();
+
+  await recordAudit({
+    actor: req.user,
+    action: 'TENANT_APPROVED',
+    targetType: 'Tenant',
+    targetId: tenant._id,
+    tenantId: tenant._id,
+    before,
+    after: { status: tenant.status, isActive: tenant.isActive },
+  });
 
   res.json({ message: 'Tenant approved and activated', tenant });
 }
@@ -122,10 +134,22 @@ async function rejectTenant(req, res) {
     throw httpError(404, 'Tenant not found');
   }
 
+  const before = { status: tenant.status, isActive: tenant.isActive };
   tenant.status = 'REJECTED';
   tenant.isActive = false;
   tenant.rejectionReason = req.body.reason.trim();
   await tenant.save();
+
+  await recordAudit({
+    actor: req.user,
+    action: 'TENANT_REJECTED',
+    targetType: 'Tenant',
+    targetId: tenant._id,
+    tenantId: tenant._id,
+    before,
+    after: { status: tenant.status, rejectionReason: tenant.rejectionReason },
+    reason: tenant.rejectionReason,
+  });
 
   res.json({ message: 'Tenant rejected', tenant });
 }
@@ -136,12 +160,24 @@ async function suspendTenant(req, res) {
     throw httpError(404, 'Tenant not found');
   }
 
+  const before = { status: tenant.status, isActive: tenant.isActive };
   tenant.status = 'SUSPENDED';
   tenant.isActive = false;
   if (req.body && req.body.reason) {
     tenant.rejectionReason = String(req.body.reason).trim();
   }
   await tenant.save();
+
+  await recordAudit({
+    actor: req.user,
+    action: 'TENANT_SUSPENDED',
+    targetType: 'Tenant',
+    targetId: tenant._id,
+    tenantId: tenant._id,
+    before,
+    after: { status: tenant.status, isActive: tenant.isActive },
+    reason: tenant.rejectionReason,
+  });
 
   res.json({ message: 'Tenant suspended', tenant });
 }
@@ -152,10 +188,21 @@ async function reactivateTenant(req, res) {
     throw httpError(404, 'Tenant not found');
   }
 
+  const before = { status: tenant.status, isActive: tenant.isActive };
   tenant.status = 'ACTIVE';
   tenant.isActive = true;
   tenant.rejectionReason = null;
   await tenant.save();
+
+  await recordAudit({
+    actor: req.user,
+    action: 'TENANT_REACTIVATED',
+    targetType: 'Tenant',
+    targetId: tenant._id,
+    tenantId: tenant._id,
+    before,
+    after: { status: tenant.status, isActive: tenant.isActive },
+  });
 
   res.json({ message: 'Tenant reactivated', tenant });
 }
@@ -173,8 +220,19 @@ async function updateCommission(req, res) {
     throw httpError(404, 'Tenant not found');
   }
 
+  const before = { commissionRate: tenant.commissionRate };
   tenant.commissionRate = rate;
   await tenant.save();
+
+  await recordAudit({
+    actor: req.user,
+    action: 'TENANT_COMMISSION_UPDATED',
+    targetType: 'Tenant',
+    targetId: tenant._id,
+    tenantId: tenant._id,
+    before,
+    after: { commissionRate: tenant.commissionRate },
+  });
 
   res.json({ message: 'Commission rate updated for future bookings', tenant });
 }

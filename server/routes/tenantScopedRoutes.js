@@ -40,6 +40,8 @@ const {
   getDailyCashReconciliation,
 } = require('../controllers/opsController');
 const { listTenantPayouts } = require('../controllers/paymentController');
+const { replyToReview } = require('../controllers/reviewController');
+const { getTenantDashboardReport } = require('../controllers/reportController');
 
 const router = express.Router({ mergeParams: true });
 
@@ -91,5 +93,9 @@ router.get('/ops/cash-reconciliation', authorize('TENANT_ADMIN', 'STAFF'), getDa
 
 // Tenant Settlement Statements (PAY-09)
 router.get('/payouts', authorize('TENANT_ADMIN'), listTenantPayouts);
+
+// Tenant Reviews & Dashboard Reports (REV-02, RPT-01, RPT-03)
+router.post('/reviews/:id/reply', authorize('TENANT_ADMIN'), replyToReview);
+router.get('/reports/dashboard', authorize('TENANT_ADMIN'), getTenantDashboardReport);
 
 module.exports = router;

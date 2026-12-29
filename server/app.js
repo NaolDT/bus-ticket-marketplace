@@ -15,6 +15,9 @@ const bookingRoutes = require('./routes/bookingRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
 const ticketRoutes = require('./routes/ticketRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
+const reviewRoutes = require('./routes/reviewRoutes');
+const adminRoutes = require('./routes/adminRoutes');
+const { listPublicAnnouncements } = require('./controllers/adminController');
 const { notFound, errorHandler } = require('./middleware/errorHandler');
 
 const app = express();
@@ -41,6 +44,9 @@ apiRouter.use('/bookings', bookingRoutes);
 apiRouter.use('/payments', paymentRoutes);
 apiRouter.use('/tickets', ticketRoutes);
 apiRouter.use('/notifications', notificationRoutes);
+apiRouter.use('/reviews', reviewRoutes);
+apiRouter.use('/admin', adminRoutes);
+apiRouter.get('/announcements', listPublicAnnouncements);
 apiRouter.use('/t/:tenantSlug', tenantScopedRoutes);
 
 app.use('/api', apiRouter);
